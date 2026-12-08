@@ -20,16 +20,11 @@ std::string ConfigManager::config_floder = "";
 
 nlohmann::json ConfigManager::get_common_config()
 {
-    static std::mutex mtx;
-    bool got = false;
-    
-    static nlohmann::json j;
-    mtx.lock();
-    if (!got) {
-        j = ConfigManager::get_config_in_config_floder("common.json");
-        got = true;
-    }
-    mtx.unlock();
+    // Load once; C++11 guarantees thread-safe init of function-local statics.
+    // The previous version reloaded (reassigned) the shared static on every call
+    // and copied it outside the lock, so concurrent per-patch IPSR threads could
+    // observe a half-assigned/null json -> "type must be number, but is null".
+    static const nlohmann::json j = ConfigManager::get_config_in_config_floder("common.json");
     return j;
 }
 

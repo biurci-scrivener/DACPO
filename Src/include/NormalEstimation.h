@@ -13,6 +13,11 @@ template<typename REAL,unsigned int DIM>
 class NormalEstimation{
 public:
     virtual int Estimate(ORIENTED_POINTS& op) = 0;
+    // Overload carrying the caller's patch index. Estimators that write per-patch
+    // scratch files override this so their filenames match the patch numbering used
+    // everywhere else (sampled_patch_<n>.ply, the per-patch stats table). Estimators
+    // that keep no per-patch state just ignore the id.
+    virtual int Estimate(ORIENTED_POINTS& op, int segment_id) { return Estimate(op); }
     virtual nlohmann::json get_config() = 0;
 };
 
@@ -347,6 +352,7 @@ class FaCENormalEstimate : public NormalEstimation<REAL, DIM> {
     std::string _work_dir;        // absolute dir for scratch input/output PLYs
     std::string _input_prefix;
     std::string _output_prefix;
+    std::string _log_prefix;      // the exe's stdout + stderr per segment; "" discards it
 
     std::atomic<int> _next_segment_id{0};
 
@@ -371,6 +377,7 @@ public:
         _args_template = config.value("args", std::string("{input} --h --o {output} --open --no-checkpoint"));
         _input_prefix = config.value("input_prefix", std::string("face_in"));
         _output_prefix = config.value("output_prefix", std::string("face_out"));
+        _log_prefix = config.value("log_prefix", std::string("face_log"));
 
         std::string subdir = config.value("work_subdir", std::string("graph_ipsr/face_io/"));
         _work_dir = (std::filesystem::path(run_output_path) / subdir).string();
@@ -388,18 +395,34 @@ public:
         j["exe_path"] = _exe_path;
         j["args"] = _args_template;
         j["work_dir"] = _work_dir;
+        j["log_prefix"] = _log_prefix;
         return j;
     }
 
+    // Callers that know the patch index should use the two-arg overload; the scratch
+    // files are then named after the patch rather than after an arbitrary call order.
     int Estimate(ORIENTED_POINTS& op) {
-        int id = _next_segment_id.fetch_add(1);
+        return Estimate(op, -1);
+    }
+
+    int Estimate(ORIENTED_POINTS& op, int segment_id) {
+        // Fall back to a call counter only when the caller has no patch index to give.
+        // That ordering is thread-dependent, so the filenames will not line up with
+        // sampled_patch_<n>.ply -- prefer passing the real index.
+        int id = segment_id >= 0 ? segment_id : _next_segment_id.fetch_add(1);
 
         std::filesystem::path input_path  = std::filesystem::path(_work_dir) / (_input_prefix  + "_" + std::to_string(id) + ".ply");
         std::filesystem::path output_path = std::filesystem::path(_work_dir) / (_output_prefix + "_" + std::to_string(id) + ".ply");
 
         lzd_tools::op2ply(op, input_path.string(), XForm<REAL, DIM + 1>().Identity());
 
-        std::string shell_cmd = _exe_path + " " + _substitute(_args_template, input_path.string(), output_path.string()) + " >/dev/null 2>&1";
+        // The exe's terminal output goes to <log_prefix>_<id>.txt next to the PLYs.
+        std::string log_redirect = "/dev/null";
+        if (!_log_prefix.empty()) {
+            std::filesystem::path log_path = std::filesystem::path(_work_dir) / (_log_prefix + "_" + std::to_string(id) + ".txt");
+            log_redirect = "'" + log_path.string() + "'";
+        }
+        std::string shell_cmd = _exe_path + " " + _substitute(_args_template, input_path.string(), output_path.string()) + " >" + log_redirect + " 2>&1";
         const char* sh_argv[] = {"/bin/sh", "-c", shell_cmd.c_str(), nullptr};
         pid_t pid;
         int spawn_err = posix_spawn(&pid, "/bin/sh", nullptr, nullptr,

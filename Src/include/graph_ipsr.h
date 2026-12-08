@@ -3656,7 +3656,10 @@ public:
 			printf("start init (%d patches, omp_max_threads=%d)\n", (int)vertexp.size(), omp_get_max_threads());
 #pragma omp parallel for schedule(dynamic)
 			for(int i = 0;i<vertexp.size();i++){
-				vertexp[i]->_handle->init_op_normal(estimator);
+				// i is the node's index in the graph, so per-patch scratch files line
+				// up with sampled_patch_<i>.ply. Do not rely on call order here: the
+				// loop is parallel and dynamically scheduled.
+				vertexp[i]->_handle->init_op_normal(estimator, i);
 				++finished;
 				printf("  init %d/%d done (thread %d)\n", finished.get(), (int)vertexp.size(), omp_get_thread_num());
 			}

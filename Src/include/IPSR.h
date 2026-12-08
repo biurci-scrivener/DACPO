@@ -322,8 +322,11 @@ public:
         lzd_tools::op2ply(_points_normals, path, XForm<REAL, DIM + 1>().Identity());
     }
 
-    void init_op_normal(NormalEstimation<REAL,DIM>* estimator){
-        int rc = estimator->Estimate(_points_normals);
+    // segment_id is this patch's index in the graph's node list, passed through so
+    // estimators that write per-patch scratch files can name them consistently with
+    // sampled_patch_<n>.ply. -1 means "not part of a patch set".
+    void init_op_normal(NormalEstimation<REAL,DIM>* estimator, int segment_id = -1){
+        int rc = estimator->Estimate(_points_normals, segment_id);
         if (rc != 0) {
             std::cerr << "FATAL: estimator " << estimator->get_config().value("name", "?")
                       << " failed (rc=" << rc << "). Aborting so we don't silently pass through input normals." << std::endl;

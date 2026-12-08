@@ -28,6 +28,8 @@ DAMAGE.
 #include <queue>
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
+#include <cstdarg>
 #include <omp.h>
 #include <iostream>
 #include <IPSR.h>
@@ -59,6 +61,19 @@ string input_data_root = "D:/WorkData/ipsr_explore/input/";
 string out_data_root = "D:/WorkData/ipsr_explore/out/";
 typedef double REAL;
 const unsigned int DIM = 3U;
+
+// Set in main: the invoking command line, and where the per-patch score table is saved.
+std::string command_line;
+std::string patch_scores_path;
+
+static void appendf(std::string& s, const char* fmt, ...) {
+	char buf[512];
+	va_list args;
+	va_start(args, fmt);
+	vsnprintf(buf, sizeof(buf), fmt, args);
+	va_end(args);
+	s += buf;
+}
 
 
 void classic_ipsr(const std::string& input_name, const std::string& output_path, int iters, double pointweight, int depth, int k_neighbors);
@@ -352,9 +367,13 @@ void graph_ipsr(const string& input_name, const string& output_path, int iters, 
 		}
 		ipsr_graph.update_all_op();
 
-		printf("\n=== Per-patch GT alignment (own points, best whole-patch flip) ===\n");
-		printf("  %-8s  %-10s  %-10s\n", "patch", "mean_dot", "std_dot");
+		std::string report;
+		appendf(report, "\n=== Per-patch GT alignment (own points, best whole-patch flip) ===\n");
+		appendf(report, "  %-8s  %-8s  %-10s  %-10s\n", "patch", "n_own", "mean_dot", "std_dot");
+		// Overall row weights each patch by its own-point count, so small patches don't
+		// count as much as large ones.
 		double sum_mean = 0, sum_std = 0;
+		size_t total_pts = 0;
 		for (int n = 0; n < (int)ipsr_graph._nodes.size(); n++) {
 			auto est = ipsr_graph._nodes[n]->get_self_op();
 			auto gt  = ipsr_graph._nodes[n]->get_self_gt();
@@ -371,13 +390,30 @@ void graph_ipsr(const string& input_name, const string& output_path, int iters, 
 			double mean = est.size() > 0 ? s / est.size() : 0;
 			double var  = est.size() > 1 ? s2 / est.size() - mean * mean : 0;
 			double sd   = var > 0 ? sqrt(var) : 0;
-			printf("  %-8d  %-10.4f  %-10.4f\n", n, mean, sd);
-			sum_mean += mean;
-			sum_std  += sd;
+			appendf(report, "  %-8d  %-8zu  %-10.4f  %-10.4f\n", n, est.size(), mean, sd);
+			sum_mean += mean * est.size();
+			sum_std  += sd * est.size();
+			total_pts += est.size();
 		}
-		int np = (int)ipsr_graph._nodes.size();
-		printf("  %-8s  %-10.4f  %-10.4f\n", "avg", sum_mean / np, sum_std / np);
-		printf("================================================================\n");
+		if (total_pts > 0)
+			appendf(report, "  %-8s  %-8zu  %-10.4f  %-10.4f\n", "avg", total_pts, sum_mean / total_pts, sum_std / total_pts);
+		else
+			appendf(report, "  %-8s  %-8zu  (no own points in any patch)\n", "avg", total_pts);
+		appendf(report, "  (avg weighted by n_own; its n_own is the total)\n");
+		appendf(report, "================================================================\n");
+		printf("%s", report.c_str());
+
+		std::ofstream scores_out(patch_scores_path);
+		if (scores_out.is_open()) {
+			// The estimator as actually constructed, not as requested: an unknown name in
+			// graph_ipsr.json silently falls back to RandomInit, and this records that.
+			scores_out << "command: " << command_line << "\n"
+			           << "estimator: " << estimator->get_config().dump() << "\n"
+			           << report;
+			printf("Wrote per-patch scores to %s\n", patch_scores_path.c_str());
+		} else {
+			printf("ERROR: could not write per-patch scores to %s\n", patch_scores_path.c_str());
+		}
 	}
 
 	if (!ConfigManager::get_common_config()["no_save"]) {
@@ -481,6 +517,10 @@ int main(int argc, char *argv[])
 		          << omp_get_max_threads() << " max)" << std::endl;
 	}
 
+	// Reconstruction runs as a subprocess; point it at the sibling binary before any
+	// call site needs it, so no PATH setup is required.
+	poisson_subprocess::resolve_binary(argv[0]);
+
 	std::string input_path;
 	std::string output_path;     // FILE path for the oriented point cloud
 	std::string mode = "graph";  // "classic" or "graph"
@@ -504,6 +544,12 @@ int main(int argc, char *argv[])
 	};
 
 	if (argc < 2) { print_usage(); return 0; }
+
+	for (int i = 0; i < argc; i++) {
+		std::string arg = argv[i];
+		if (i > 0) command_line += " ";
+		command_line += arg.find(' ') != std::string::npos ? "\"" + arg + "\"" : arg;
+	}
 
 	for (int i = 1; i < argc; i += 2) {
 		if (i + 1 >= argc) { print_usage(); return 1; }
@@ -577,6 +623,8 @@ int main(int argc, char *argv[])
 	// Internal pipeline treats output_path as a directory prefix; trailing slash matches
 	// the existing concatenation pattern (e.g. `output_path + resname + "_ori_est.ply"`).
 	std::string subroutine_output = intermediate_dir.string() + "/";
+
+	patch_scores_path = (out_file.parent_path() / (out_file.stem().string() + "_patch_scores.txt")).string();
 
 	// Legacy globals — kept harmless for any code paths that still reference them
 	input_data_root = "";

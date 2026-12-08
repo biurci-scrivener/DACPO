@@ -11,6 +11,7 @@
 #include <sstream>
 #include <thread>
 #include <atomic>
+#include <system_error>
 extern char **environ;
 
 #define MESH std::pair<std::vector<Point<REAL, DIM>>,std::vector<std::vector<int>>>
@@ -33,6 +34,37 @@ MESH_D poisson_reconstruction_d(int argc, char* argv[], const POINTS_NORMALS_D& 
 #endif
 
 namespace poisson_subprocess {
+
+// The reconstruction binary to spawn. Defaults to the bare command name, resolved
+// through PATH; resolve_binary() upgrades it to an absolute path when it can.
+// Function-local static so the header stays header-only without inline variables.
+inline std::string& binary() {
+    static std::string path = POISSONRECON_BINARY;
+    return path;
+}
+
+// CMake puts DACPO and dacpo_psr in the same output directory, so the reconstruction
+// binary is a sibling of whatever is running. Prefer that over a PATH lookup: it needs
+// no environment setup and keeps the pair together if the build tree is moved. Falls
+// back to the bare name (PATH) when the sibling is not there.
+inline void resolve_binary(const char* argv0) {
+    if (!argv0 || !*argv0) return;
+    std::error_code ec;
+    std::filesystem::path exe = std::filesystem::absolute(std::filesystem::path(argv0), ec);
+    if (ec) return;
+
+    std::filesystem::path candidate = exe.parent_path() / POISSONRECON_BINARY;
+    if (!std::filesystem::exists(candidate, ec) || ec) {
+        fprintf(stderr,
+                "[WARNING] %s not found next to the executable (%s); falling back to a PATH lookup.\n"
+                "          If reconstruction fails with 'command not found', put its directory on PATH.\n",
+                POISSONRECON_BINARY, exe.parent_path().string().c_str());
+        return;
+    }
+
+    std::filesystem::path resolved = std::filesystem::canonical(candidate, ec);
+    binary() = ec ? candidate.string() : resolved.string();
+}
 
 inline std::string temp_dir() {
     auto p = std::filesystem::temp_directory_path() / "dacpo_psr";
@@ -111,7 +143,7 @@ inline std::vector<std::string> build_args(int argc, char* argv[],
                                             const std::string& out_path)
 {
     std::vector<std::string> args;
-    args.push_back(POISSONRECON_BINARY);
+    args.push_back(binary());
 
     for (int i = 1; i < argc; i++) {
         std::string arg = argv[i];
@@ -121,6 +153,10 @@ inline std::vector<std::string> build_args(int argc, char* argv[],
     }
     args.push_back("--in");  args.push_back(in_path);
     args.push_back("--out"); args.push_back(out_path);
+    // No --standalone here: points_normals already went through sample_points_entrance
+    // (unit-cube coords plus matching per-sample weights) and the caller applies ixform
+    // to the result itself. That is dacpo_psr's default, so this stays correct even if
+    // the two binaries are built from different revisions.
     return args;
 }
 

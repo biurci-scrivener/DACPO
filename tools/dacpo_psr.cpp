@@ -2,10 +2,24 @@
 // Reads oriented point cloud (+ optional per-vertex weights) from PLY,
 // runs the DACPO-modified Poisson reconstruction, writes mesh PLY.
 //
-// Usage: dacpo_psr --in input.ply --out output.ply [PoissonRecon flags...]
+// Usage: dacpo_psr --in input.ply --out output.ply [--standalone] [PoissonRecon flags...]
 //
 // The input PLY must have vertex properties: x y z nx ny nz
 // Optionally: a "weight" double property per vertex (from sample_points).
+//
+// DEFAULT (no flag) is the pipeline contract: the main DACPO binary spawns this tool
+// once per patch reconstruction via poisson_reconstruction_entrance, having already run
+// sample_points. So the input is assumed to be in the unit cube with matching per-sample
+// weights in the PLY, and the mesh is left in normalized coordinates for the caller to
+// un-transform. Keeping this the default means an older DACPO that predates the flag
+// still gets correct behavior.
+//
+// --standalone is for running this tool by hand on a raw world-coordinate point cloud.
+// It runs sample_points first (normalizing into the unit cube and producing the weights)
+// and maps the mesh back through the inverse transform, so input and output share a
+// coordinate frame. The DACPO-modified Execute() has the normalizing GetPointXForm calls
+// commented out, so without this every point falls outside the tree -- which shows up as
+// a loud "[WARNING] Found out-of-bound points" rather than a silently wrong mesh.
 
 #include "PoissonRecon.h"
 #include "happly.h"
@@ -15,14 +29,24 @@
 
 int main(int argc, char* argv[]) {
     std::string in_path, out_path;
-    for (int i = 1; i < argc; i++) {
+    bool standalone = false;
+
+    // PoissonRecon's cmdLineParse dumps the whole option list on an unknown flag, so
+    // strip our own flag out of the argv we hand it. --presampled is accepted and
+    // ignored for compatibility with a DACPO built before the default was settled.
+    std::vector<char*> psr_argv;
+    for (int i = 0; i < argc; i++) {
         std::string arg = argv[i];
+        if (arg == "--standalone") { standalone = true; continue; }
+        if (arg == "--presampled") { continue; }
         if (arg == "--in" && i + 1 < argc) { in_path = argv[i + 1]; }
         else if (arg == "--out" && i + 1 < argc) { out_path = argv[i + 1]; }
+        psr_argv.push_back(argv[i]);
     }
+    int psr_argc = (int)psr_argv.size();
 
     if (in_path.empty() || out_path.empty()) {
-        fprintf(stderr, "Usage: dacpo_psr --in <input.ply> --out <output.ply> [PoissonRecon flags...]\n");
+        fprintf(stderr, "Usage: dacpo_psr --in <input.ply> --out <output.ply> [--standalone] [PoissonRecon flags...]\n");
         return 1;
     }
 
@@ -52,13 +76,31 @@ int main(int argc, char* argv[]) {
         points_normals[i].second.normal[2] = nz_v[i];
     }
 
+    XForm<double, 4> iXForm = XForm<double, 4>::Identity();
+    if (standalone) {
+        // Normalize into the unit cube and splat onto the tree, replacing whatever
+        // weights the PLY carried with the per-sample weights this produces.
+        weights.clear();
+        points_normals = sample_points<double, 3>(
+            psr_argc, psr_argv.data(), points_normals, iXForm, &weights);
+        if (points_normals.empty()) {
+            fprintf(stderr, "dacpo_psr: sample_points produced no samples\n");
+            _Exit(1);
+        }
+    }
+
     auto mesh = poisson_reconstruction<double, 3>(
-        argc, argv, points_normals,
+        psr_argc, psr_argv.data(), points_normals,
         weights.empty() ? nullptr : &weights);
 
     if (mesh.first.empty()) {
         fprintf(stderr, "dacpo_psr: reconstruction produced no vertices\n");
         _Exit(1);
+    }
+
+    if (standalone) {
+        // Back to the input's coordinate frame.
+        for (auto& v : mesh.first) v = iXForm * v;
     }
 
     size_t nv = mesh.first.size();

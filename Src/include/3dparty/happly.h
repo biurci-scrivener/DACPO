@@ -316,6 +316,10 @@ public:
    * @param currEntry Index in to tokens, updated after this property is read.
    */
   virtual void parseNext(const std::vector<std::string>& tokens, size_t& currEntry) override {
+    if (currEntry >= tokens.size()) {
+      throw std::runtime_error("PLY parser: too few entries on line for property " + name +
+                               "; header declares more properties than the data provides");
+    }
     data.emplace_back();
     std::istringstream iss(tokens[currEntry]);
     typename SerializeType<T>::type tmp; // usually the same type as T
@@ -469,10 +473,20 @@ public:
    */
   virtual void parseNext(const std::vector<std::string>& tokens, size_t& currEntry) override {
 
+    if (currEntry >= tokens.size()) {
+      throw std::runtime_error("PLY parser: too few entries on line for list property " + name +
+                               "; header declares more properties than the data provides");
+    }
     std::istringstream iss(tokens[currEntry]);
     size_t count;
     iss >> count;
     currEntry++;
+
+    if (count > tokens.size() - currEntry) {
+      throw std::runtime_error("PLY parser: list property " + name + " claims " + std::to_string(count) +
+                               " entries but only " + std::to_string(tokens.size() - currEntry) +
+                               " remain on the line");
+    }
 
     size_t currSize = flattenedData.size();
     size_t afterSize = currSize + count;

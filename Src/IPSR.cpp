@@ -257,7 +257,8 @@ int specify_update(Period& p)
     if (p.p_ep == nullptr || p.p_old_var == nullptr || p.p_new_var == nullptr || p.p_cmd == nullptr) {
         return -1;
     }
-    static nlohmann::json config = ConfigManager::get_config_in_config_floder("specify_update.json",false);
+    // const: this is shared across OpenMP threads, and non-const operator[] would insert into it.
+    static const nlohmann::json config = ConfigManager::get_config_in_config_floder("specify_update.json",false);
 
 
     auto get_iter = [](const int& iter) {
@@ -272,7 +273,8 @@ int specify_update(Period& p)
         }
         return lb;
      };
-    nlohmann::json iter_config = config[std::to_string(get_iter(*(p.p_ep)))];
+    auto iter_it = config.is_object() ? config.find(std::to_string(get_iter(*(p.p_ep)))) : config.end();
+    nlohmann::json iter_config = (iter_it != config.end()) ? *iter_it : nlohmann::json::object();
     for (const auto &item : iter_config.items()) {
         assert(!item.key().empty() && !iter_config[item.key()].is_object());
         change_args(*(p.p_cmd), item.key(), iter_config[item.key()].dump());

@@ -457,16 +457,26 @@ std::pair<std::vector<Point<Real, Dim>>, std::vector<std::vector<int>>> Execute(
 		}
 		iXForm = xForm.inverse();
 		delete pointStream;
-		for (size_t i = 0; i < samples->size(); i++)
+		// The DACPO pipeline hands us weights produced by sample_points, one per tree
+		// sample. Without them (plain PSR input), keep the splat weights the tree
+		// initializer already assigned. A size mismatch means the weights belong to a
+		// different sampling and must not be applied.
+		if (weight_samples && !weight_samples->empty())
 		{
-			double weight_sample = (*weight_samples)[i];
-			(*samples)[i].sample.weight = weight_sample;
-			(*samples)[i].sample.data.coords[0] *= weight_sample;
-			(*samples)[i].sample.data.coords[1] *= weight_sample;
-			(*samples)[i].sample.data.coords[2] *= weight_sample;
-			(*sampleData)[i].normal[0] *= weight_sample;
-			(*sampleData)[i].normal[1] *= weight_sample;
-			(*sampleData)[i].normal[2] *= weight_sample;
+			if (weight_samples->size() != samples->size())
+				fprintf(stderr, "[ERROR] weight_samples size (%zu) does not match sample count (%zu); ignoring weights\n", weight_samples->size(), samples->size());
+			else
+				for (size_t i = 0; i < samples->size(); i++)
+				{
+					double weight_sample = (*weight_samples)[i];
+					(*samples)[i].sample.weight = weight_sample;
+					(*samples)[i].sample.data.coords[0] *= weight_sample;
+					(*samples)[i].sample.data.coords[1] *= weight_sample;
+					(*samples)[i].sample.data.coords[2] *= weight_sample;
+					(*sampleData)[i].normal[0] *= weight_sample;
+					(*sampleData)[i].normal[1] *= weight_sample;
+					(*sampleData)[i].normal[2] *= weight_sample;
+				}
 		}
 
 		messageWriter("Input Points / Samples: %d / %d\n", pointCount, samples->size());
