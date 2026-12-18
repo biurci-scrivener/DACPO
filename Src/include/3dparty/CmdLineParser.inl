@@ -38,7 +38,9 @@ template< > void cmdLineCleanUp< int    >( int*    t ){ }
 template< > void cmdLineCleanUp< float  >( float*  t ){ }
 template< > void cmdLineCleanUp< double >( double* t ){ }
 template< > void cmdLineCleanUp< char*  >( char** t ){ 
-	static std::mutex mtx;
+	// Deliberately leaked: the global cmdLineParameter objects lock this from their destructors
+	// at exit, after a plain static (constructed later, so destroyed earlier) would be gone.
+	static std::mutex& mtx = *new std::mutex;
 	mtx.lock();
 	if( *t ) free( *t ) ; *t = NULL; 
 	mtx.unlock();

@@ -2,7 +2,7 @@
 // Reads oriented point cloud (+ optional per-vertex weights) from PLY,
 // runs the DACPO-modified Poisson reconstruction, writes mesh PLY.
 //
-// Usage: dacpo_psr --in input.ply --out output.ply [--standalone] [PoissonRecon flags...]
+// Usage: dacpo_psr --in input.ply --out output.ply [--standalone] [--trim] [PoissonRecon flags...]
 //
 // The input PLY must have vertex properties: x y z nx ny nz
 // Optionally: a "weight" double property per vertex (from sample_points).
@@ -20,9 +20,14 @@
 // coordinate frame. The DACPO-modified Execute() has the normalizing GetPointXForm calls
 // commented out, so without this every point falls outside the tree -- which shows up as
 // a loud "[WARNING] Found out-of-bound points" rather than a silently wrong mesh.
+//
+// --trim applies the boundary trimming DACPO does to Neumann meshes during its iterations
+// (shrink_boundary, K = 20 as in the default shrink_boundary_config). It only shrinks inward
+// from open edges, and leaves unreferenced vertices in the output, as DACPO does.
 
 #include "PoissonRecon.h"
 #include "happly.h"
+#include "mesh_trim.h"
 #include <string>
 #include <vector>
 #include <cstdio>
@@ -30,14 +35,16 @@
 int main(int argc, char* argv[]) {
     std::string in_path, out_path;
     bool standalone = false;
+    bool trim = false;
 
     // PoissonRecon's cmdLineParse dumps the whole option list on an unknown flag, so
-    // strip our own flag out of the argv we hand it. --presampled is accepted and
+    // strip our own flags out of the argv we hand it. --presampled is accepted and
     // ignored for compatibility with a DACPO built before the default was settled.
     std::vector<char*> psr_argv;
     for (int i = 0; i < argc; i++) {
         std::string arg = argv[i];
         if (arg == "--standalone") { standalone = true; continue; }
+        if (arg == "--trim") { trim = true; continue; }
         if (arg == "--presampled") { continue; }
         if (arg == "--in" && i + 1 < argc) { in_path = argv[i + 1]; }
         else if (arg == "--out" && i + 1 < argc) { out_path = argv[i + 1]; }
@@ -46,7 +53,7 @@ int main(int argc, char* argv[]) {
     int psr_argc = (int)psr_argv.size();
 
     if (in_path.empty() || out_path.empty()) {
-        fprintf(stderr, "Usage: dacpo_psr --in <input.ply> --out <output.ply> [--standalone] [PoissonRecon flags...]\n");
+        fprintf(stderr, "Usage: dacpo_psr --in <input.ply> --out <output.ply> [--standalone] [--trim] [PoissonRecon flags...]\n");
         return 1;
     }
 
@@ -85,7 +92,7 @@ int main(int argc, char* argv[]) {
             psr_argc, psr_argv.data(), points_normals, iXForm, &weights);
         if (points_normals.empty()) {
             fprintf(stderr, "dacpo_psr: sample_points produced no samples\n");
-            _Exit(1);
+            return 1;
         }
     }
 
@@ -95,7 +102,13 @@ int main(int argc, char* argv[]) {
 
     if (mesh.first.empty()) {
         fprintf(stderr, "dacpo_psr: reconstruction produced no vertices\n");
-        _Exit(1);
+        return 1;
+    }
+
+    if (trim) {
+        // Before the inverse transform: points_normals is in the mesh's current frame.
+        std::vector<double> pmdist;
+        mesh = shrink_boundary<double, 3>(mesh, points_normals, pmdist, 20);
     }
 
     if (standalone) {
@@ -126,5 +139,5 @@ int main(int argc, char* argv[]) {
     ply_out.getElement("face").addListProperty<int>("vertex_indices", faces_out);
     ply_out.write(out_path, happly::DataFormat::Binary);
 
-    _Exit(0);
+    return 0;
 }

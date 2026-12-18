@@ -3,7 +3,7 @@
     "save_mesh":-1,
     "update_plan":"neumman_ind_ipsr",
     "estimator": {
-        "name": "FieldPropagationEstimate",
+        "name": "FaCE",
         "RandomInitConf": {
             "name": "RandomInit",
             "seed": 10
@@ -19,8 +19,9 @@
         },
         "FaCEConf": {
             "name": "FaCE",
-            "exe_path": "/home/egg/svo/build_open/example",
-            "args": "{input} --h --o {output} --open",
+            "exe_path": "/Users/theto/Documents/School/Beyond/faraday-tet-private/build_octree/main_tet",
+            "args":
+            "{input} --h --o {output} --save-bdry --st --open --no-auto-charges --bdry-udf --udf-offset 2.5 --udf-depth 5 --tetgen-flags p@ --lip-stamp --lip-ncut --lip-ncut-split 4 --lip-ncut-speck 0.02 --lip-k 20 --lip-search --lip-search-gcno --lip-search-align-weight 1",
             "input_prefix": "face_in",
             "output_prefix": "face_out",
             "work_subdir": "graph_ipsr/face_io/"

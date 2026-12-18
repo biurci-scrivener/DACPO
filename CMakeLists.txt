@@ -131,6 +131,7 @@ add_executable(dacpo_psr
 target_include_directories(dacpo_psr PRIVATE
     ${CMAKE_SOURCE_DIR}/tools
     ${CMAKE_SOURCE_DIR}/Src/include/3dparty
+    ${CMAKE_SOURCE_DIR}/Src/include
 )
 target_compile_options(dacpo_psr PRIVATE -Wno-error=missing-template-arg-list-after-template-kw)
 set_target_properties(dacpo_psr PROPERTIES

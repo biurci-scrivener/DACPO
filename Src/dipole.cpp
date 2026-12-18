@@ -256,7 +256,9 @@ static void align_flip_status(std::vector<std::vector<bool>>& flip_status){
 std::vector<bool> MaskFieldPropagation::xie_propagation_points_on_bfs_tree(const Eigen::MatrixXd &pts)
 {
     int N = pts.rows();
-    std::vector<bool> res(N, false);
+    // char, not bool: the last parallel loop writes neighbouring elements from different
+    // threads, and std::vector<bool> packs those into one word, which is a data race.
+    std::vector<char> res(N, false);
     // 建立KnnGraph
     KnnGraph bfs_graph(pts, knngraph_k, knngraph_radius);
     KnnGraph neibor_graph(pts, mask_size);
@@ -294,6 +296,6 @@ std::vector<bool> MaskFieldPropagation::xie_propagation_points_on_bfs_tree(const
         }
         res[i] = cnt > _times / 2;
     }
-    return res;
+    return std::vector<bool>(res.begin(), res.end());
 }
 } // namespace FieldPropagation

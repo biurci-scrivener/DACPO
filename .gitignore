@@ -112,3 +112,7 @@ vcpkg
 
 build
 README.md
+
+compile_commands.json
+.DS_Store
+.DS_Store

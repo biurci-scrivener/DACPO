@@ -1,7 +1,7 @@
 
 {
     "estimator": {
-        "name": "FieldPropagationEstimate",
+        "name": "FaCE",
         "FaCEConf": {
             "name": "FaCE",
             "exe_path": "/Users/theto/Documents/School/Beyond/faraday-tet-private/build_octree/main_tet",
